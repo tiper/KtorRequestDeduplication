@@ -8,7 +8,8 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.respondError
 import io.ktor.client.plugins.api.Send
 import io.ktor.client.plugins.api.createClientPlugin
-import io.ktor.client.plugins.sse.SSEClientContent
+import io.ktor.client.plugins.sse.SSE
+import io.ktor.client.plugins.sse.sse
 import io.ktor.client.request.ClientUpgradeContent
 import io.ktor.client.request.get
 import io.ktor.client.request.head
@@ -16,7 +17,6 @@ import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
-import io.ktor.client.utils.EmptyContent
 import io.ktor.http.ContentType.Application
 import io.ktor.http.ContentType.MultiPart
 import io.ktor.http.ContentType.Text
@@ -36,7 +36,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -674,23 +673,30 @@ class RequestDeduplicationTest {
         assertEquals(2, requestCount.value, "Each socket is a live connection and cannot be shared")
     }
 
-    @OptIn(InternalAPI::class)
     @Test
     fun server_sent_events_are_not_deduplicated() = runTest {
-        val requestCount = atomic(0)
-        val client = mockClient {
-            "response-${requestCount.incrementAndGet()}"
+        // MockEngine can't open an event stream, so this counts the requests that get past
+        // deduplication instead. The engine then rejects each one.
+        val sentCount = atomic(0)
+        val countsSent = createClientPlugin("CountsSent") {
+            on(Send) { request ->
+                sentCount.incrementAndGet()
+                delay(100)
+                proceed(request)
+            }
+        }
+        val client = HttpClient(MockEngine) {
+            engine { addHandler { respond("response") } }
+            install(SSE)
+            install(RequestDeduplication)
+            install(countsSent)
         }
 
         List(2) {
-            async {
-                client.get("https://api.example.com/events") {
-                    setBody(SSEClientContent(1.seconds, showCommentEvents = false, showRetryEvents = false, requestBody = EmptyContent))
-                }
-            }
+            async { runCatching { client.sse("https://api.example.com/events") {} } }
         }.awaitAll()
 
-        assertEquals(2, requestCount.value, "Each event stream is a live connection and cannot be shared")
+        assertEquals(2, sentCount.value, "Each event stream is a live connection and cannot be shared")
     }
 
     @Test

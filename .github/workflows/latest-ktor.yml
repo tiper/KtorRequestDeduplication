@@ -1,0 +1,43 @@
+name: Latest Ktor
+
+# The library is built and published against the oldest Ktor it supports, but users run it on
+# whichever Ktor their build resolves to. Each week this tests it on the newest Ktor 3 release,
+# with the Kotlin version that release is built with.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4.2.2
+
+      - name: Setup Java
+        uses: actions/setup-java@v4.6.0
+        with:
+          distribution: "jetbrains"
+          java-version: 21
+          cache: "gradle"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Find the latest Ktor and its Kotlin version
+        id: versions
+        run: |
+          set -euo pipefail
+          repo=https://repo1.maven.org/maven2
+          ktor=$(curl -fsS "$repo/io/ktor/ktor-client-core/maven-metadata.xml" \
+            | grep -o '<version>3\.[0-9]*\.[0-9]*</version>' | sed 's/<[^>]*>//g' \
+            | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+          kotlin=$(curl -fsS "$repo/io/ktor/ktor-client-core-jvm/$ktor/ktor-client-core-jvm-$ktor.pom" \
+            | grep -A1 '<artifactId>kotlin-stdlib</artifactId>' | grep -o '<version>[^<]*' | sed 's/<version>//')
+          echo "Testing on Ktor $ktor with Kotlin $kotlin" >> "$GITHUB_STEP_SUMMARY"
+          echo "ktor=$ktor" >> "$GITHUB_OUTPUT"
+          echo "kotlin=$kotlin" >> "$GITHUB_OUTPUT"
+
+      - name: Run JVM tests
+        run: |
+          ./gradlew :plugin:jvmTest -PktorVersion=${{ steps.versions.outputs.ktor }} -PkotlinVersion=${{ steps.versions.outputs.kotlin }} --no-daemon --no-configuration-cache

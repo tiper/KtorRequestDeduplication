@@ -26,6 +26,14 @@ dependencyResolutionManagement {
         }
         mavenCentral()
     }
+    // Lets CI test against a newer Ktor than the library is built and published against, with
+    // the newer Kotlin it needs: -PktorVersion=... -PkotlinVersion=...
+    versionCatalogs {
+        create("libs") {
+            providers.gradleProperty("ktorVersion").orNull?.let { version("ktor", it) }
+            providers.gradleProperty("kotlinVersion").orNull?.let { version("kotlin", it) }
+        }
+    }
 }
 
 plugins {
